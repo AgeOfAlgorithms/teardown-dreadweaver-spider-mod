@@ -155,11 +155,14 @@ function spBoxesSpawn(s)
 	s.boxes = {}
 	for i, hb in ipairs(HIT_BOXES) do
 		local n = hb.size
-		local xml = string.format("<body tags='dreadweaverhit'><voxbox tags='invisible unbreakable' pos='%.2f %.2f %.2f' size='%d %d %d' color='0 0 0'/></body>",
+		-- (static: a spawned body is dynamic by default, and gravity then built up speed between our moves - after a few
+		-- seconds the box sat metres below the spider when the engine's guns fired, and bullets passed through it)
+		local xml = string.format("<body tags='dreadweaverhit' dynamic='false'><voxbox tags='invisible unbreakable' pos='%.2f %.2f %.2f' size='%d %d %d' color='0 0 0'/></body>",
 			-n * 0.05, -n * 0.05, -n * 0.05, n, n, n)
 		local ents = Spawn(xml, Transform(Vec(0, -500, 0)))
 		for _, e in ipairs(ents or {}) do
 			if GetEntityType(e) == "body" then
+				SetBodyDynamic(e, false)
 				for _, sh in ipairs(GetBodyShapes(e)) do
 					SetShapeCollisionFilter(sh, DW_LAYER, 0)
 					dwHitShapes[sh] = {s = s, head = hb.head}
