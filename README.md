@@ -27,7 +27,7 @@ Shoot it (the head hurts most), blow it up, hit it with a sledge. It bleeds gree
 
 ## Settings
 - **Options** in the Mod Manager: 1 to 3 on each map, or switch spawning on its own **off** and place them yourself from the spawn menu.
-- The host can place more from the spawn menu (Creatures > Dreadweaver), up to 6. The marker lies for 7 seconds, counting down, before the spider comes out of it: time to carry it somewhere, or to get away.
+- The host can place more from the spawn menu (Creatures > Dreadweaver), up to 6. The marker lies for 7 seconds, counting down, before the spider comes out of it: time to carry it somewhere, or to get away. If the marker just lies there with no countdown, the mod is not enabled: turn it on under **Global mods** (in multiplayer the host does) and start the map again.
 
 ## Multiplayer
 The host turns it on under Global mods, and the host's options decide whether and how many spawn on their own. Each player's game draws the spider and its webs itself; the host runs the brain.

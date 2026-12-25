@@ -45,6 +45,11 @@ SMASH_REACH = 7               -- m: glass this near on the straight line to wher
 SMASH_R = 1.0                 -- m: the hole (soft materials only)
 CHEW_R = 1.3                  -- m: the bite out of a tree it is caught in (soft materials only)
 CHEW_LOOK = 1.6               -- m: leaves this near count as "in a tree"
+DOOR_LOOK = 0.8               -- m: a door this near ahead of it stops it (its queries see only static things: doors,
+DOOR_GAP = 0.55               --  on hinges, are dynamic) and it shoves the door open, staying this far from it
+DOOR_PUSH = 2.4               -- m/s it pushes a door's near edge to (stalking: 1)
+DOOR_BREAK_T = 0.9            -- s of shoving a door that will not give (locked, or it opens the other way) before it
+DOOR_QUIET_T = 4              --  tears it off its hinges; stalking it tries this long, quietly
 DW_GOLD = 200                 -- gold a killed one drops for the Inventory mod (option: 0 / 100 / 200 / 400)
 SPAWN_MARK_T = 7              -- s: a spawn-menu marker lies this long before the spider comes out of it
 dwMarkT0, dwMarks = {}, {}    -- marker body -> when first seen; {x, y, z, seconds left, ...} for the clients
@@ -913,6 +918,7 @@ function spStep(s, aim, want, dt)
 	if step < 0.0004 or not d then
 		s.vel = Vec(0, 0, 0)
 		s.blocked = false
+		s.door = nil                                                 -- (a door it pauses at: the shove starts afresh)
 		-- (still: what it sat on may have been blown away, or was gone when it landed - then it falls)
 		if not dwSurf(s.pos, DW_RIDE + 0.8) then
 			s.air = {kind = "fall", vel = Vec(0, 0, 0), t0 = t}
@@ -920,6 +926,9 @@ function spStep(s, aim, want, dt)
 		end
 		return
 	end
+	-- a door in its way: it stops short of it and shoves (or tears it off)
+	local room = spDoor(s, dir, step, t)
+	if room then step = math.min(step, room) end
 	-- something in its way: up to it (the snap below then puts it on that surface)
 	local hit, hd = dwRay(s.pos, dir, step + 0.15, 0.1)
 	if hit then step = math.max(0, math.min(step, hd - 0.02)) end
@@ -1038,6 +1047,79 @@ function spChew(s, at, aim)
 	s.chewed = (s.chewed or 0) + 1
 	s.path, s.planGoal = nil, nil
 	s.fangs = 1
+end
+
+----- doors: shoved open, or torn off their hinges (the user: "either open it or break it") -----
+
+-- the door body of `shape`: a dynamic body held to the world by a hinge, a slide or a lock joint (not a vehicle's, not
+-- a character's), or one Keys & Locks holds shut (static, tagged klock). nil when it is no door
+function dwDoorBody(shape)
+	if not shape or shape == 0 then return nil end
+	local b = GetShapeBody(shape)
+	if not b or b == 0 or HasTag(b, "dreadweaverhit") then return nil end
+	if HasTag(b, "klock") then return b end
+	if not IsBodyDynamic(b) or GetBodyVehicle(b) ~= 0 or GetBodyAnimator(b) ~= 0 then return nil end
+	for _, sh in ipairs(GetBodyShapes(b)) do
+		for _, j in ipairs(GetShapeJoints(sh)) do
+			local ty = GetJointType(j)
+			if ty == "hinge" or ty == "prismatic" or ty == "ball" then
+				if IsBodyJointedToStatic(b) then return b end
+				return nil
+			end
+		end
+	end
+	return nil
+end
+
+-- a door within len along dir: body, distance, the point
+function spDoorAhead(s, dir, len)
+	local o = VecAdd(s.pos, VecScale(s.n, 0.15))
+	QueryRequire("physical large")
+	QueryCollisionMask(DW_MASK)
+	local hit, hd, _, shape = QueryRaycast(o, dir, len, 0.15)
+	if not hit then return nil end
+	local b = dwDoorBody(shape)
+	if not b then return nil end
+	return b, hd, VecAdd(o, VecScale(dir, hd))
+end
+
+-- off its hinges and flung away from it
+function spBreakDoor(s, b, at, dir)
+	for _, sh in ipairs(GetBodyShapes(b)) do
+		for _, j in ipairs(GetShapeJoints(sh)) do DetachJointFromShape(j, sh) end
+	end
+	if not IsBodyDynamic(b) then SetBodyDynamic(b, true) end       -- (a locked door Keys & Locks holds static)
+	SetBodyActive(b, true)
+	local m = GetBodyMass(b)
+	ApplyBodyImpulse(b, at, VecAdd(VecScale(dir, m * 4), Vec(0, m * 0.6, 0)))
+	MakeHole(at, 0.3, 0.15, 0, s.state == "stalk" or s.state == "hide")     -- (the crack where it hit)
+	SNav.forget(at, 2)
+	s.door = nil
+	s.doorsBroken = (s.doorsBroken or 0) + 1
+	s.doorBroke = b
+	s.fangs = 1
+end
+
+-- a door in its way while it walks: how far it may go (nil: no door). It shoves the door open; one that will not give
+-- it tears off
+function spDoor(s, dir, step, t)
+	local b, hd, at = spDoorAhead(s, dir, step + DOOR_LOOK)
+	if not b then
+		s.door = nil
+		return nil
+	end
+	if not s.door or s.door.body ~= b then s.door = {body = b, t0 = t} end
+	local quiet = s.state == "stalk" or s.state == "hide"
+	if t - s.door.t0 > (quiet and DOOR_QUIET_T or DOOR_BREAK_T) then
+		spBreakDoor(s, b, at, dir)
+		return nil
+	end
+	if IsBodyDynamic(b) then
+		local push = quiet and 1 or DOOR_PUSH
+		local v = VecDot(GetBodyVelocityAtPos(b, at), dir)
+		if v < push then ApplyBodyImpulse(b, at, VecScale(dir, GetBodyMass(b) * math.min(push - v, 1) * 0.3)) end
+	end
+	return math.max(0, hd - DOOR_GAP)
 end
 
 ----- through the air -----
@@ -1181,6 +1263,10 @@ function spAir(s, dt)
 		if hit and s.alive and dwGlass(shape, VecAdd(s.pos, VecScale(dir, hd + 0.15)), dir) then
 			spSmash(s, VecAdd(s.pos, VecScale(dir, hd + 0.15)), dir)    -- (a leap goes straight through a window)
 			hit = false
+		end
+		if s.alive then                                               -- (and through a door, off its hinges)
+			local db, dd, dat = spDoorAhead(s, dir, (hit and hd or l) + 0.3)
+			if db then spBreakDoor(s, db, dat, dir) end
 		end
 		if hit then
 			return spLand(s, VecAdd(VecAdd(s.pos, VecScale(dir, hd)), VecScale(hn, DW_RIDE - 0.15)), hn)
@@ -1350,6 +1436,8 @@ function spUpdate(s, dt)
 		s.stuckD = d
 		s.stuckT = t
 		if s.stuckN > 0 and d < 1 then s.stuckN = 0 end
+	elseif s.door then                                             -- (shoving a door: that is headway of a kind)
+		s.stuckT = t
 	elseif want > 0.5 and t - s.stuckT > 1.2 then
 		s.stuckT, s.stuckD = t, 1e9
 		s.stuckN = s.stuckN + 1
@@ -1479,7 +1567,7 @@ function dwSpawnMenu()
 				local _, mask = GetShapeCollisionFilter(sh)
 				if (mask or 0) ~= 0 then preview = false end
 			end
-			if not preview then dwMarkT0[b] = t end
+			if not preview then dwMarkT0[b] = t; SetTag(b, "account") end   -- (prefab/spawner.lua then keeps quiet)
 		end
 		local t0 = dwMarkT0[b]
 		if t0 then                                                     -- (nil: the menu's preview - nothing yet)
