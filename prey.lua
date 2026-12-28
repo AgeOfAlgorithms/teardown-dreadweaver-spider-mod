@@ -1,6 +1,7 @@
 -- prey.lua: Prey, what the Dreadweaver hunts (server): the players, and - when the Villagers mod runs (its plain host
 -- registry keys, villagers/mods/villagers/API.md) - the villagers, treated exactly like players: same senses, same
--- target choice, same attacks, same webs. A prey id is a player's number or the string "v:<villager id>".
+-- target choice, same attacks, same webs. A prey id is a player's number or the string "v:<villager id>"; the people of
+-- the Living Humans mod (lhlink.lua) are among the villagers, "v:lh_<n>" (its webs can't slow them: that mod has no way in).
 -- Included by main.lua (no #version line). One global: Prey. The villagers' keys are refreshed by the Villagers mod
 -- twice a second; positions here are read once per frame and velocities worked out from their changes.
 
@@ -28,14 +29,13 @@ function Prey.refresh()
 			list[#list + 1] = p
 		end
 	end
-	if not GetBool("villagers.present") then vcache, vlist, vT = {}, {}, -100; return end
 	if t - vT < 0.1 and t >= vT then
 		for _, k in ipairs(vlist) do cache[k] = vcache[k]; list[#list + 1] = k end
 		return
 	end
 	vT = t
 	vcache, vlist = {}, {}
-	for id in string.gmatch(GetString("villagers.list"), "[^,]+") do
+	for id in string.gmatch(GetBool("villagers.present") and GetString("villagers.list") or "", "[^,]+") do
 		local b = "villagers.v." .. id .. "."
 		if GetBool(b .. "alive") and not GetBool(b .. "carried") and GetFloat(b .. "hp") > 0 then
 			local key = "v:" .. id
@@ -56,6 +56,15 @@ function Prey.refresh()
 			end
 			local e = {id = key, vid = id, feet = feet, chest = VecAdd(feet, Vec(0, 1.1, 0)), vel = st.vel, face = st.face,
 				noise = GetFloat(b .. "noise"), hp = GetFloat(b .. "hp")}
+			cache[key], vcache[key] = e, e
+			list[#list + 1] = key
+			vlist[#vlist + 1] = key
+		end
+	end
+	for _, h in ipairs(LHLink.list()) do                            -- the Living Humans mod's people
+		if not h.carried then
+			local key = "v:" .. h.id
+			local e = {id = key, vid = h.id, feet = h.feet, chest = h.chest, vel = h.vel, face = h.face, noise = h.noise, hp = 100}
 			cache[key], vcache[key] = e, e
 			list[#list + 1] = key
 			vlist[#vlist + 1] = key
@@ -119,11 +128,12 @@ function Prey.inVehicle(p)
 end
 
 -- a bite of `frac` of their health (a player's health is 0..1, a villager's 100 points): true when it killed
-function Prey.hurt(p, frac, from)
+function Prey.hurt(p, frac, from, uid)
 	Prey.refresh()
 	local c = cache[p]
 	if not c then return true end
 	if c.vid then
+		if LHLink.is(c.vid) then return LHLink.hurt(c.vid, frac, from, uid or "") end
 		hurtN = GetInt("villagers.hurt.last") + 1
 		local k = "villagers.hurt." .. (hurtN % 16) .. "."
 		SetString(k .. "target", c.vid)
@@ -148,7 +158,7 @@ end
 -- the web holds a villager: their walking speed factor for a moment (the Villagers mod's villagers.slow keys)
 function Prey.slow(p, walk)
 	local c = cache[p]
-	if not (c and c.vid) then return end
+	if not (c and c.vid) or LHLink.is(c.vid) then return end
 	local k = "villagers.slow." .. c.vid .. "."
 	SetFloat(k .. "factor", math.max(0.05, math.min(1, walk / 7)))
 	SetFloat(k .. "until", GetTime() + 0.6)

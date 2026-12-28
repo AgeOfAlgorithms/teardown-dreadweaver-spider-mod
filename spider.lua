@@ -233,6 +233,26 @@ function dwVillagersTick()
 	for id in pairs(now0) do dwVlThings[id] = true end
 end
 
+-- the Living Humans mod (lhlink.lua): its people see the spiders and fear them; what they swing at one hurts it
+DW_LH_BLOW = 14
+function dwLivingHumans()
+	local out = {}
+	for _, s in ipairs(dwList) do
+		if s.alive then
+			out[#out + 1] = {uid = "dreadweaver_" .. s.id, pos = s.pos, size = 2, body = s.boxes[1] and s.boxes[1].body, status = s.state,
+				threat = s.state == "hunt" and 1 or 0.8, hidden = s.state == "hide" or s.state == "stalk"}
+		end
+	end
+	LHLink.publish("dreadweaver", out)
+	LHLink.swings(function()
+		local pts = {}
+		for _, s in ipairs(dwList) do
+			if s.alive then pts[#pts + 1] = {pos = s.pos, r = 0.7, ref = s} end
+		end
+		return pts
+	end, function(s, p) spDamage(s, DW_LH_BLOW, "melee", p) end)
+end
+
 function dwPublishHitpoints()
 	local out = {}
 	for _, s in ipairs(dwList) do
@@ -1207,7 +1227,7 @@ function spLeap(s, p)
 end
 
 function spBite(s, p, dmg)
-	local killed = Prey.hurt(p, dmg, s.pos)
+	local killed = Prey.hurt(p, dmg, s.pos, "dreadweaver_" .. s.id)
 	s.ev.bite = s.ev.bite + 1
 	s.fangs = 1
 	s.biteCd = now() + rnd(0.9, 1.4)
@@ -1642,6 +1662,7 @@ function Spider.serverTick(dt)
 	end
 	if sense then dwHeard, dwChat = nil, {} end
 	dwPublishHitpoints()
+	dwLivingHumans()
 	if math.floor(t * 2) ~= math.floor((t - dt) * 2) then dwVillagersTick() end
 	if t - dwMaskT > 0.25 then                                     -- players pass through the spiders' layer
 		dwMaskT = t
